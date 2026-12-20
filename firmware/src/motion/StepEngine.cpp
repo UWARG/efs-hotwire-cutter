@@ -8,14 +8,14 @@ StepEngine::StepEngine(StepDirDriver& driver)
 
 // Initialize driver, disable motor outputs for safety, and set state
 void StepEngine::init() {
-    driver_.init();
+    const bool initialized = driver_.init();
     driver_.disableAll(); // Disable drivers on startup for safety
-    state_ = StepEngineState::Idle;
+    state_ = initialized ? StepEngineState::Idle : StepEngineState::Faulted;
 }
 
 // Prepare motor state and start DDA segment execution
 bool StepEngine::start(const MotionSegment& segment) {
-    if (state_ == StepEngineState::Running) {
+    if (state_ != StepEngineState::Idle || !driver_.ready()) {
         return false; // Engine is busy
     }
 
@@ -36,7 +36,7 @@ bool StepEngine::start(const MotionSegment& segment) {
 // Stop execution, disable motor outputs, and return to Idle
 void StepEngine::stop() {
     driver_.disableAll();
-    state_ = StepEngineState::Idle;
+    state_ = driver_.ready() ? StepEngineState::Idle : StepEngineState::Faulted;
 }
 
 // Return current engine state
