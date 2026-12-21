@@ -11,7 +11,7 @@ public:
         bool yrDirInverted
     );
 
-    // XL=X, YL=Y, XR=Z, YR=A.
+    // XL=X, YL=Y, XR=A, YR=Z.
     bool init();
     bool ready() const;
     void enableAll();

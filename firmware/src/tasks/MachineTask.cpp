@@ -141,7 +141,9 @@ bool MachineController::planMove(const Command &command, MotionSegment &segment)
     // how fast to execute the move 
     const double path_mm = std::max(std::hypot(distance_mm[0], distance_mm[1]),
                                     std::hypot(distance_mm[2], distance_mm[3]));
-    const double interval_us = std::max(double(motion_config::MIN_STEP_INTERVAL_US),
+    const uint32_t minimum_interval = command.type == CommandType::Jog
+        ? motion_config::MIN_JOG_INTERVAL_US : motion_config::MIN_CUT_STEP_INTERVAL_US;
+    const double interval_us = std::max(double(minimum_interval),
         std::ceil(path_mm * MICROSECONDS_PER_MINUTE / feedrate / segment.dominantSteps));
     if (interval_us > UINT32_MAX) return false;
     segment.tickIntervalUs = static_cast<uint32_t>(interval_us);

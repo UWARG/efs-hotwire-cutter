@@ -9,16 +9,16 @@
 const StepDirDriver::DriverPins StepDirDriver::DRIVER_PINS[4] = {
     {pins::X_STEP_PIN, pins::X_DIR_PIN, pins::X_ENABLE_PIN},
     {pins::Y_STEP_PIN, pins::Y_DIR_PIN, pins::Y_ENABLE_PIN},
-    {pins::Z_STEP_PIN, pins::Z_DIR_PIN, pins::Z_ENABLE_PIN},
     {pins::A_STEP_PIN, pins::A_DIR_PIN, pins::A_ENABLE_PIN},
+    {pins::Z_STEP_PIN, pins::Z_DIR_PIN, pins::Z_ENABLE_PIN},
 };
 
 uint32_t StepDirDriver::stepMask(AxisMask axes)
 {
     return (axes.xl ? 1u << pins::X_STEP_PIN : 0) |
            (axes.yl ? 1u << pins::Y_STEP_PIN : 0) |
-           (axes.xr ? 1u << pins::Z_STEP_PIN : 0) |
-           (axes.yr ? 1u << pins::A_STEP_PIN : 0);
+           (axes.xr ? 1u << pins::A_STEP_PIN : 0) |
+           (axes.yr ? 1u << pins::Z_STEP_PIN : 0);
 }
 
 StepDirDriver::StepDirDriver(bool xl, bool yl, bool xr, bool yr)
@@ -69,8 +69,8 @@ void StepDirDriver::setDirections(AxisMask positive)
     if (!ready_) return;
     gpio_put(pins::X_DIR_PIN, positive.xl != inverted_.xl);
     gpio_put(pins::Y_DIR_PIN, positive.yl != inverted_.yl);
-    gpio_put(pins::Z_DIR_PIN, positive.xr != inverted_.xr);
-    gpio_put(pins::A_DIR_PIN, positive.yr != inverted_.yr);
+    gpio_put(pins::A_DIR_PIN, positive.xr != inverted_.xr);
+    gpio_put(pins::Z_DIR_PIN, positive.yr != inverted_.yr);
     busy_wait_us_32(DIRECTION_SETUP_TIME_US);
 }
 

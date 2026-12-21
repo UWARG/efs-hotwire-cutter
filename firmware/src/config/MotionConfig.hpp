@@ -14,7 +14,10 @@ constexpr double STEPS_PER_MM[4] = {
 };
 
 constexpr double MAX_AXIS_SPEED_MM_MIN = 15.0;
+constexpr double MAX_JOG_SPEED_MM_MIN = 400.0;
+constexpr double ACCELERATION_MM_S2 = 10.0;
 
-constexpr uint32_t MIN_STEP_INTERVAL_US = (60.0 * 1000000) / (MAX_AXIS_SPEED_MM_MIN * STEPS_PER_MM[0]);
+constexpr uint32_t MIN_CUT_STEP_INTERVAL_US = (60.0 * 1000000) / (MAX_AXIS_SPEED_MM_MIN * STEPS_PER_MM[0]);
+constexpr uint32_t MIN_JOG_INTERVAL_US = (60.0 * 1000000) / (MAX_JOG_SPEED_MM_MIN * STEPS_PER_MM[0]) + 1;
 
 } // namespace motion_config

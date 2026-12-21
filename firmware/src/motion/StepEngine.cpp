@@ -1,7 +1,12 @@
 
 
 #include "StepEngine.hpp"
+#include <algorithm>
+#include <cmath>
 #include "../config/MotionConfig.hpp"
+
+constexpr double ACCELERATION_STEPS_S2 =
+    motion_config::ACCELERATION_MM_S2 * motion_config::STEPS_PER_MM[0];
 
 // Constructor
 StepEngine::StepEngine(StepDirDriver& driver)
@@ -24,7 +29,8 @@ bool StepEngine::start(const MotionSegment& segment) {
     completed_.xl = completed_.yl = completed_.xr = completed_.yr = 0;
     dda_.start(segment);
     if (dda_.done()) return true;
-    if (segment.tickIntervalUs < motion_config::MIN_STEP_INTERVAL_US) return false;
+    if (segment.tickIntervalUs < motion_config::MIN_JOG_INTERVAL_US) return false;
+    prepareRamp(segment);
 
     // 2. Set direction pins from the segment parameter
     driver_.setDirections(segment.directionPositive);
@@ -36,7 +42,7 @@ bool StepEngine::start(const MotionSegment& segment) {
     state_ = StepEngineState::Running;
 
     // Call tick() using pico timer
-    if (!add_repeating_timer_us(-int64_t(segment.tickIntervalUs), onTimer, this, &timer_)) {
+    if (!add_repeating_timer_us(-int64_t(nextInterval()), onTimer, this, &timer_)) {
         driver_.disableAll();
         state_ = StepEngineState::Faulted;
     }
@@ -70,6 +76,7 @@ void StepEngine::tick() {
     completed_.yl += mask.yl;
     completed_.xr += mask.xr;
     completed_.yr += mask.yr;
+    ++tickIndex_;
 
     // 3. Ask DDA if the segment is finished; if so, idle the engine
     if (dda_.done()) {
@@ -83,8 +90,41 @@ AxisStepCounts StepEngine::stepsCompleted() const {
     return {completed_.xl, completed_.yl, completed_.xr, completed_.yr};
 }
 
+void StepEngine::prepareRamp(const MotionSegment& segment) {
+    totalSteps_ = segment.dominantSteps;
+    tickIndex_ = 0;
+    cruiseIntervalUs_ = segment.tickIntervalUs;
+    previousStepTime_ = 0;
+    if (ACCELERATION_STEPS_S2 == 0) return;
+
+    const double requestedRate = 1000000.0 / cruiseIntervalUs_;
+    rampSteps_ = std::min(totalSteps_ / 2.0,
+                         requestedRate * requestedRate / (2.0 * ACCELERATION_STEPS_S2));
+    peakRate_ = std::sqrt(2.0 * ACCELERATION_STEPS_S2 * rampSteps_);
+    rampTime_ = peakRate_ / ACCELERATION_STEPS_S2;
+    duration_ = 2.0 * rampTime_ + (totalSteps_ - 2.0 * rampSteps_) / peakRate_;
+}
+
+// Time from rest to this pulse: accelerate, cruise, then decelerate to rest.
+double StepEngine::stepTime(uint32_t step) const {
+    if (step <= rampSteps_) return std::sqrt(2.0 * step / ACCELERATION_STEPS_S2);
+    if (step >= totalSteps_ - rampSteps_)
+        return duration_ - std::sqrt(2.0 * (totalSteps_ - step) / ACCELERATION_STEPS_S2);
+    return rampTime_ + (step - rampSteps_) / peakRate_;
+}
+
+uint32_t StepEngine::nextInterval() {
+    if (ACCELERATION_STEPS_S2 == 0) return cruiseIntervalUs_;
+    const double nextTime = stepTime(tickIndex_ + 1);
+    const double intervalUs = std::ceil((nextTime - previousStepTime_) * 1000000.0);
+    previousStepTime_ = nextTime;
+    return static_cast<uint32_t>(std::max(double(cruiseIntervalUs_), intervalUs));
+}
+
 bool StepEngine::onTimer(repeating_timer_t *timer) {
     auto *engine = static_cast<StepEngine *>(timer->user_data);
     engine->tick();
-    return engine->state() == StepEngineState::Running;
+    if (engine->state() != StepEngineState::Running) return false;
+    timer->delay_us = -int64_t(engine->nextInterval());
+    return true;
 }
