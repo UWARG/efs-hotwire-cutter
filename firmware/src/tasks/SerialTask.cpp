@@ -56,11 +56,20 @@ void handle_received_char(
 
         Command command;
         if (CommandParser::parse(line_buffer, &command)) {
-            if (xQueueSend(command_queue, &command, 0) != pdTRUE) {
+            // STOP must not wait behind queued motion
+            if (command.type == CommandType::Stop) {
+                xQueueReset(command_queue);
+            }
+            const bool urgent = command.type == CommandType::Stop ||
+                                command.type == CommandType::Status ||
+                                command.type == CommandType::Hello;
+            const BaseType_t sent = urgent ? xQueueSendToFront(command_queue, &command, 0)
+                                          : xQueueSend(command_queue, &command, 0);
+            if (sent != pdTRUE) {
                 printf("ERR CODE=COMMAND_QUEUE_FULL\n");
             }
         } else {
-            printf("INVALID COMMAND\n");
+            printf("INVALID\n");
         }
 
         line_length = 0;
