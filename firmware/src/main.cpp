@@ -7,6 +7,7 @@
 
 #include "protocol/Command.hpp"
 #include "drivers/StepDirDriver.hpp"
+#include "motion/StepEngine.hpp"
 #include "tasks/MachineTask.hpp"
 #include "tasks/SerialTask.hpp"
 
@@ -42,8 +43,10 @@ int main()
     stdio_init_all();
 
     // positive X/Y is high; positive Z/A is low.
-    StepDirDriver driver(false, false, true, true);
-    if (!driver.init()) {
+    static StepDirDriver driver(false, false, true, true);
+    static StepEngine step_engine(driver);
+    step_engine.init();
+    if (step_engine.state() == StepEngineState::Faulted) {
         while (true) {
             printf("Driver initialization failed\n");
             sleep_ms(1000);
@@ -53,12 +56,13 @@ int main()
     QueueHandle_t command_queue =
         xQueueCreate(kCommandQueueDepth, sizeof(Command));
     configASSERT(command_queue != nullptr);
+    static MachineController machine(command_queue, step_engine);
 
     xTaskCreate(
         machine_task,
         "machine",
         1024,
-        command_queue,
+        &machine,
         tskIDLE_PRIORITY + 2,
         NULL
     );

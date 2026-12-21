@@ -1,165 +1,238 @@
 #include "tasks/MachineTask.hpp"
 
 #include <stdio.h>
+#include <algorithm>
+#include <cmath>
 
 #include "FreeRTOS.h"
 #include "queue.h"
 #include "task.h"
 
 #include "protocol/Command.hpp"
+#include "config/MotionConfig.hpp"
+#include "motion/StepEngine.hpp"
 
-namespace {
+constexpr uint8_t NUMBER_OF_AXES = 4;
+constexpr uint32_t MICROSECONDS_PER_MINUTE = 60 * 1000000;
 
-enum class MachineState {
-    NeedZero,
-    Idle,
-    Running,
-};
-
-struct MachinePosition {
-    float xl_mm = 0.0f;
-    float yl_mm = 0.0f;
-    float xr_mm = 0.0f;
-    float yr_mm = 0.0f;
-};
-
-const char *state_name(MachineState state)
+MachineController::MachineController(QueueHandle_t command_queue, StepEngine &engine)
+    : command_queue_(command_queue), engine_(engine)
 {
-    switch (state) {
-    case MachineState::NeedZero:
-        return "NEED_ZERO";
-    case MachineState::Idle:
-        return "IDLE";
-    case MachineState::Running:
-        return "RUNNING";
-    }
-
-    return "?";
 }
 
-void zero_position(MachinePosition &position)
+bool MachineController::moving() const
 {
-    position = {};
+    return active_command_ != CommandType::Invalid;
 }
 
-void apply_jog(MachinePosition &position, const JogCommand &jog)
+void MachineController::completeMove()
 {
-    switch (jog.axis) {
-    case AxisId::XL:
-        position.xl_mm += jog.distance_mm;
-        return;
-    case AxisId::YL:
-        position.yl_mm += jog.distance_mm;
-        return;
-    case AxisId::XR:
-        position.xr_mm += jog.distance_mm;
-        return;
-    case AxisId::YR:
-        position.yr_mm += jog.distance_mm;
-        return;
-    }
+    if (!moving() || engine_.state() == StepEngineState::Running) return;
+    const CommandType completed = active_command_;
+    updatePosition();
+    active_command_ = CommandType::Invalid;
+    acknowledge(completed == CommandType::Jog ? "JOG" : "MOVE4");
 }
 
-void apply_move4(MachinePosition &position, const Move4Command &move4)
+void MachineController::handle(const Command &command)
 {
-    position.xl_mm = move4.xl_mm;
-    position.yl_mm = move4.yl_mm;
-    position.xr_mm = move4.xr_mm;
-    position.yr_mm = move4.yr_mm;
-}
+    switch (command.type) {
+    case CommandType::Hello:
+        printf("ACK\n");
+        return;
 
-class MachineController {
-public:
-    MachineController(QueueHandle_t command_queue)
-        : command_queue_(command_queue)
-    {
-    }
+    case CommandType::Status:
+        print_status();
+        return;
 
-    void handle(const Command &command)
-    {
-        switch (command.type) {
-        case CommandType::Hello:
-            printf("ACK\n");
-            return;
+    case CommandType::SetZero:
+        if (moving() || run_active_) break;
+        for (uint8_t i = 0; i < NUMBER_OF_AXES; ++i) position_[i] = 0;
+        zeroed_ = true;
+        acknowledge("SET_ZERO");
+        return;
 
-        case CommandType::Status:
-            print_status();
-            return;
+    case CommandType::RunBegin:
+        if (!zeroed_ || moving() || run_active_) break;
+        run_active_ = true;
+        acknowledge("RUN_BEGIN");
+        return;
 
-        case CommandType::SetZero:
-            zero_position(position_);
-            state_ = MachineState::Idle;
-            printf("OK CMD=SET_ZERO\n");
-            return;
+    case CommandType::RunEnd:
+        if (moving() || !run_active_) break;
+        engine_.stop();
+        run_active_ = false;
+        acknowledge("RUN_END");
+        return;
 
-        case CommandType::RunBegin:
-            state_ = MachineState::Running;
-            printf("OK CMD=RUN_BEGIN\n");
-            return;
+    case CommandType::Stop:
+        engine_.stop();
+        updatePosition();
+        active_command_ = CommandType::Invalid;
+        run_active_ = false;
+        acknowledge("STOP");
+        return;
 
-        case CommandType::RunEnd:
-            state_ = MachineState::Idle;
-            printf("OK CMD=RUN_END\n");
-            return;
-
-        case CommandType::Stop:
-            state_ = MachineState::Idle;
-            printf("OK CMD=STOP\n");
-            return;
-
-        case CommandType::Jog:
-            apply_jog(position_, command.data.jog);
-            printf("OK CMD=JOG\n");
-            return;
-
-        case CommandType::Move4:
-            apply_move4(position_, command.data.move4);
-            printf("OK CMD=MOVE4\n");
-            return;
-
-        case CommandType::Invalid:
-            printf("INVALID\n");
+    case CommandType::Jog:
+    case CommandType::Move4:
+        if (zeroed_ && !moving() && (command.type != CommandType::Jog || !run_active_)) {
+            startMove(command);
             return;
         }
+        break;
+
+    case CommandType::Invalid:
+        break;
+    }
+    printf("INVALID\n");
+}
+
+bool MachineController::planMove(const Command &command, MotionSegment &segment) const
+{   
+
+    
+    double target_mm[NUMBER_OF_AXES];
+    for (uint8_t i = 0; i < NUMBER_OF_AXES; ++i)
+        target_mm[i] = position_[i] / motion_config::STEPS_PER_MM[i];
+
+    double feedrate;
+    // determine the target position when given a displacement or a final position
+    if (command.type == CommandType::Jog) {
+        const uint8_t axis = static_cast<uint8_t>(command.data.jog.axis);
+        target_mm[axis] += command.data.jog.distance_mm;
+        feedrate = command.data.jog.feedrate_mm_min;
+    } else if (command.type == CommandType::Move4) {
+        const auto &move = command.data.move4;
+        target_mm[0] = move.xl_mm;
+        target_mm[1] = move.yl_mm;
+        target_mm[2] = move.xr_mm;
+        target_mm[3] = move.yr_mm;
+        feedrate = move.feedrate_mm_min;
+    } else {
+        return false;
+    }
+    if (feedrate <= 0) return false;
+
+    uint32_t steps[NUMBER_OF_AXES];
+    bool positive[NUMBER_OF_AXES];
+    double distance_mm[NUMBER_OF_AXES];
+    segment = {};
+    // fill the movements for XL, YL, XR, YR in that order
+    for (uint8_t i = 0; i < NUMBER_OF_AXES; ++i) {
+        const double target_steps = std::round(target_mm[i] * motion_config::STEPS_PER_MM[i]);
+        if (target_steps < INT32_MIN || target_steps > INT32_MAX)
+            return false;
+        const int64_t delta = static_cast<int64_t>(target_steps) - position_[i];
+        const int64_t count = delta < 0 ? -delta : delta;
+        // DDA uses signed 32-bit doubled error terms.
+        if (count > INT32_MAX / 2) return false;
+        steps[i] = static_cast<uint32_t>(count);
+        positive[i] = delta > 0;
+        distance_mm[i] = delta / motion_config::STEPS_PER_MM[i];
+        // dda needs largest pulse counts to coordinate axes
+        segment.dominantSteps = std::max(segment.dominantSteps, steps[i]);
     }
 
-private:
-    void print_status() const
-    {
-        const UBaseType_t used = uxQueueMessagesWaiting(command_queue_);
-        const UBaseType_t free = uxQueueSpacesAvailable(command_queue_);
-        const unsigned zeroed = (state_ == MachineState::NeedZero) ? 0U : 1U;
+    //copy pulse counts and directions into the segment
+    segment.steps = {steps[0], steps[1], steps[2], steps[3]};
+    segment.directionPositive = {positive[0], positive[1], positive[2], positive[3]};
+    if (segment.dominantSteps == 0) return true;
 
-        printf(
-            "STATUS STATE=%s ZEROED=%u XL=%.3f YL=%.3f XR=%.3f YR=%.3f "
-            "BUFFER_FREE=%u BUFFER_USED=%u\n",
-            state_name(state_),
-            zeroed,
-            static_cast<double>(position_.xl_mm),
-            static_cast<double>(position_.yl_mm),
-            static_cast<double>(position_.xr_mm),
-            static_cast<double>(position_.yr_mm),
-            static_cast<unsigned>(free),
-            static_cast<unsigned>(used)
-        );
-    }
+    // how fast to execute the move 
+    const double path_mm = std::max(std::hypot(distance_mm[0], distance_mm[1]),
+                                    std::hypot(distance_mm[2], distance_mm[3]));
+    const double interval_us = std::max(double(motion_config::MIN_STEP_INTERVAL_US),
+        std::ceil(path_mm * MICROSECONDS_PER_MINUTE / feedrate / segment.dominantSteps));
+    if (interval_us > UINT32_MAX) return false;
+    segment.tickIntervalUs = static_cast<uint32_t>(interval_us);
+    return true;
+}
 
-    QueueHandle_t command_queue_;
-    MachineState state_ = MachineState::NeedZero;
-    MachinePosition position_;
-};
-
-} // namespace
-
-void machine_task(void *params)
+void MachineController::startMove(const Command &command)
 {
-    auto command_queue = static_cast<QueueHandle_t>(params);
-    MachineController machine(command_queue);
+    MotionSegment segment;
+    if (!planMove(command, segment) || !engine_.start(segment)) {
+        printf("INVALID\n");
+        return;
+    }
+    direction_ = segment.directionPositive;
+    active_command_ = command.type;
+    // Includes moves that round to zero pulses.
+    completeMove();
+}
+
+void MachineController::currentPosition(int32_t result[NUMBER_OF_AXES]) const
+{
+    for (uint8_t i = 0; i < NUMBER_OF_AXES; ++i) result[i] = position_[i];
+    if (!moving()) return;
+    const AxisStepCounts counts = engine_.stepsCompleted();
+    const uint32_t completed[] = {counts.xl, counts.yl, counts.xr, counts.yr};
+    const bool positive[] = {direction_.xl, direction_.yl, direction_.xr, direction_.yr};
+    for (uint8_t i = 0; i < NUMBER_OF_AXES; ++i) {
+        const int32_t steps = static_cast<int32_t>(completed[i]);
+        result[i] += positive[i] ? steps : -steps;
+    }
+}
+
+void MachineController::updatePosition()
+{
+    int32_t current[NUMBER_OF_AXES];
+    currentPosition(current);
+    for (uint8_t i = 0; i < NUMBER_OF_AXES; ++i) position_[i] = current[i];
+}
+
+void MachineController::acknowledge(const char *name) const
+{
+    printf("OK CMD=%s BUFFER_FREE=%u\n", name,
+           static_cast<uint32_t>(uxQueueSpacesAvailable(command_queue_)));
+}
+
+// all these prints being in machine controller is problematic, to be fixed
+void MachineController::print_status() const
+{
+    int32_t current[NUMBER_OF_AXES];
+    currentPosition(current);
+    const char *state = !zeroed_ ? "NEED_ZERO" :
+                        (moving() || run_active_) ? "RUNNING" : "IDLE";
+    const UBaseType_t used = uxQueueMessagesWaiting(command_queue_);
+    const UBaseType_t free = uxQueueSpacesAvailable(command_queue_);
+    const uint32_t zeroed = zeroed_ ? 1U : 0U;
+
+    printf(
+        "STATUS STATE=%s ZEROED=%u XL=%.3f YL=%.3f XR=%.3f YR=%.3f "
+        "BUFFER_FREE=%u BUFFER_USED=%u\n",
+        state,
+        zeroed,
+        current[0] / motion_config::STEPS_PER_MM[0],
+        current[1] / motion_config::STEPS_PER_MM[1],
+        current[2] / motion_config::STEPS_PER_MM[2],
+        current[3] / motion_config::STEPS_PER_MM[3],
+        static_cast<unsigned>(free),
+        static_cast<unsigned>(used)
+    );
+}
+
+void MachineController::run()
+{
     Command command;
 
     while (true) {
-        if (xQueueReceive(command_queue, &command, portMAX_DELAY) == pdTRUE) {
-            machine.handle(command);
+        completeMove();
+        const TickType_t wait = moving() ? 0 : portMAX_DELAY;
+        if (xQueuePeek(command_queue_, &command, wait) == pdTRUE) {
+            const bool control = command.type == CommandType::Stop ||
+                                 command.type == CommandType::Status ||
+                                 command.type == CommandType::Hello;
+            // Leave queued moves in order until the active move completes.
+            if (!moving() || control) {
+                if (xQueueReceive(command_queue_, &command, 0) == pdTRUE) handle(command);
+            }
         }
+        if (moving()) vTaskDelay(1);
     }
+}
+
+void machine_task(void *params)
+{
+    static_cast<MachineController *>(params)->run();
 }
