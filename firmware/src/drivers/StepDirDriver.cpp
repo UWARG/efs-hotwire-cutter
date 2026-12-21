@@ -53,7 +53,7 @@ void StepDirDriver::enableAll()
 {
     if (!ready_ || enabled_) return;
     for (const auto &driver : DRIVER_PINS) gpio_put(driver.enable, false);
-    sleep_us(10);
+    busy_wait_us_32(10);
     enabled_ = true;
 }
 
@@ -71,7 +71,7 @@ void StepDirDriver::setDirections(AxisMask positive)
     gpio_put(pins::Y_DIR_PIN, positive.yl != inverted_.yl);
     gpio_put(pins::Z_DIR_PIN, positive.xr != inverted_.xr);
     gpio_put(pins::A_DIR_PIN, positive.yr != inverted_.yr);
-    sleep_us(DIRECTION_SETUP_TIME_US);
+    busy_wait_us_32(DIRECTION_SETUP_TIME_US);
 }
 
 void StepDirDriver::pulse(AxisMask axes)
@@ -80,6 +80,6 @@ void StepDirDriver::pulse(AxisMask axes)
     const uint32_t mask = stepMask(axes);
     if (mask == 0) return;
     gpio_set_mask(mask);
-    sleep_us(STEP_PULSE_WIDTH_US);
+    busy_wait_us_32(STEP_PULSE_WIDTH_US);
     gpio_clr_mask(mask);
 }
