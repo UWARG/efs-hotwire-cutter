@@ -2,6 +2,7 @@
 
 #include "DdaStepper.hpp"
 #include "../drivers/StepDirDriver.hpp"
+#include "pico/time.h"
 
 enum class StepEngineState {
     Idle,
@@ -18,9 +19,14 @@ public:
     void stop();
     void tick();
     StepEngineState state() const;
+    AxisStepCounts stepsCompleted() const;
 
 private:
+    static bool onTimer(repeating_timer_t *timer);
+
     StepDirDriver& driver_;
     DdaStepper dda_;
-    StepEngineState state_ = StepEngineState::Idle;
+    volatile StepEngineState state_ = StepEngineState::Idle;
+    volatile AxisStepCounts completed_{};
+    repeating_timer_t timer_{};
 };
