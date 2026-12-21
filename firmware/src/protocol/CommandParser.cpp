@@ -2,6 +2,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <cmath>
 
 bool CommandParser::parse_axis_token(const char *value, AxisId *out)
 {
@@ -33,7 +34,7 @@ bool CommandParser::parse_float_token(const char *value, float *out)
 
     char *end = nullptr;
     const float parsed = strtof(value, &end);
-    if (end == value || *end != '\0') {
+    if (end == value || *end != '\0' || !std::isfinite(parsed)) {
         return false;
     }
 
