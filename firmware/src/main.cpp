@@ -6,6 +6,7 @@
 #include "task.h"
 
 #include "protocol/Command.hpp"
+#include "config/BoardPins.hpp"
 #include "drivers/StepDirDriver.hpp"
 #include "motion/StepEngine.hpp"
 #include "tasks/MachineTask.hpp"
@@ -40,6 +41,10 @@ extern "C" void vApplicationStackOverflowHook(TaskHandle_t task, char *task_name
 
 int main()
 {
+    gpio_init(pins::FAN1_PIN);
+    gpio_put(pins::FAN1_PIN, true);
+    gpio_set_dir(pins::FAN1_PIN, GPIO_OUT);
+
     stdio_init_all();
 
     // positive X/Y is high; positive Z/A is low.

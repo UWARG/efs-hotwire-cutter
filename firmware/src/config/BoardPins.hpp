@@ -4,6 +4,8 @@
 
 namespace pins {
 
+constexpr uint8_t FAN1_PIN = 17;
+
 // BigTreeTech SKR Pico motor driver control pins
 constexpr uint8_t X_ENABLE_PIN = 12;
 constexpr uint8_t X_STEP_PIN = 11;
