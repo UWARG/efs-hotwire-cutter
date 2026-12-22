@@ -57,6 +57,7 @@ pico_sdk_init()
 
 add_executable(hotwire_firmware
         src/main.cpp
+        src/drivers/HeaterDriver.cpp
         src/drivers/StepDirDriver.cpp
         src/drivers/Tmc2209Config.cpp
         src/motion/StepEngine.cpp
@@ -87,6 +88,7 @@ target_include_directories(hotwire_firmware PRIVATE
 # Add any user requested libraries
 target_link_libraries(hotwire_firmware 
         hardware_timer
+        hardware_pwm
         hardware_uart
         )
 
