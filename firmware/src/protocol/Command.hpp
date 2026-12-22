@@ -13,6 +13,7 @@ enum class CommandType : uint8_t {
     Invalid,
     Hello,
     Status,
+    Heat,
     Jog,
     SetZero,
     Move4,
@@ -39,6 +40,7 @@ struct Command {
     CommandType type = CommandType::Invalid;
 
     union {
+        uint8_t heat_percent;
         JogCommand jog;
         Move4Command move4;
     } data;

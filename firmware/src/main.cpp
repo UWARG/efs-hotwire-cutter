@@ -65,7 +65,7 @@ int main()
     QueueHandle_t command_queue =
         xQueueCreate(kCommandQueueDepth, sizeof(Command));
     configASSERT(command_queue != nullptr);
-    static MachineController machine(command_queue, step_engine);
+    static MachineController machine(command_queue, step_engine, heater);
 
     xTaskCreate(
         machine_task,

@@ -221,6 +221,22 @@ bool CommandParser::parse_move4(const char *line, Command *out)
     return true;
 }
 
+bool CommandParser::parse_heat(const char *line, Command *out)
+{
+    if (strncmp(line, "HEAT P=", 7) != 0) return false;
+
+    const char *value = line + 7;
+    char *end = nullptr;
+    const long percent = strtol(value, &end, 10);
+    if (end == value || percent < 0 || percent > 100) return false;
+    while (*end == ' ') ++end;
+    if (*end != '\0') return false;
+
+    out->type = CommandType::Heat;
+    out->data.heat_percent = static_cast<uint8_t>(percent);
+    return true;
+}
+
 bool CommandParser::parse(const char *line, Command *out)
 {
     if (line == nullptr || out == nullptr) {
@@ -265,6 +281,8 @@ bool CommandParser::parse(const char *line, Command *out)
     if (parse_jog(line, out)) {
         return true;
     }
+
+    if (parse_heat(line, out)) return true;
 
     return parse_move4(line, out);
 }

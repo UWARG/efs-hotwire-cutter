@@ -6,10 +6,11 @@
 #include "protocol/Command.hpp"
 
 class StepEngine;
+class HeaterDriver;
 
 class MachineController {
 public:
-    MachineController(QueueHandle_t command_queue, StepEngine &engine);
+    MachineController(QueueHandle_t command_queue, StepEngine &engine, HeaterDriver &heater);
     void run();
     bool moving() const;
     void completeMove();
@@ -22,11 +23,15 @@ private:
     void startMove(const Command &command);
     void currentPosition(int32_t result[4]) const;
     void updatePosition();
+    void shutdown();
+    void checkConnection();
     void acknowledge(const char *name) const;
     void print_status() const;
 
     QueueHandle_t command_queue_;
     StepEngine &engine_;
+    HeaterDriver &heater_;
+    TickType_t last_status_tick_ = 0;
     int32_t position_[4] = {};
     AxisMask direction_{};
     CommandType active_command_ = CommandType::Invalid;
