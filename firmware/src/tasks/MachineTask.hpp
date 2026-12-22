@@ -17,6 +17,12 @@ public:
     void handle(const Command &command);
 
 private:
+    enum class JobState {
+        Idle,
+        Preheating,
+        Running,
+    };
+
     // JOG: relative, MOVE: absolute
     // Positions are signed pulse counts
     bool planMove(const Command &command, MotionSegment &segment) const;
@@ -25,6 +31,7 @@ private:
     void updatePosition();
     void shutdown();
     void checkConnection();
+    void completePreheat();
     void acknowledge(const char *name) const;
     void print_status() const;
 
@@ -32,11 +39,12 @@ private:
     StepEngine &engine_;
     HeaterDriver &heater_;
     TickType_t last_status_tick_ = 0;
+    TickType_t preheat_started_tick_ = 0;
     int32_t position_[4] = {};
     AxisMask direction_{};
     CommandType active_command_ = CommandType::Invalid;
     bool zeroed_ = false;
-    bool run_active_ = false;
+    JobState job_state_ = JobState::Idle;
 };
 
 void machine_task(void *params);

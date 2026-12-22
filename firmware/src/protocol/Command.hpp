@@ -40,7 +40,7 @@ struct Command {
     CommandType type = CommandType::Invalid;
 
     union {
-        uint8_t heat_percent;
+        uint8_t heat_percent; // HEAT and RUN_BEGIN
         JogCommand jog;
         Move4Command move4;
     } data;
