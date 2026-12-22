@@ -30,7 +30,7 @@ include(pico_sdk_import.cmake)
 
 set(HOTWIRE_FREERTOS_KERNEL_PATH ${CMAKE_CURRENT_LIST_DIR}/external/FreeRTOS-Kernel)
 
-if(EXISTS "${HOTWIRE_FREERTOS_KERNEL_PATH}")
+if(EXISTS "${HOTWIRE_FREERTOS_KERNEL_PATH}/portable/ThirdParty/GCC/RP2040/FreeRTOS_Kernel_import.cmake")
     set(FREERTOS_KERNEL_PATH ${HOTWIRE_FREERTOS_KERNEL_PATH})
 elseif(DEFINED ENV{FREERTOS_KERNEL_PATH})
     set(FREERTOS_KERNEL_PATH $ENV{FREERTOS_KERNEL_PATH})
@@ -57,6 +57,11 @@ pico_sdk_init()
 
 add_executable(hotwire_firmware
         src/main.cpp
+        src/drivers/HeaterDriver.cpp
+        src/drivers/StepDirDriver.cpp
+        src/drivers/Tmc2209Config.cpp
+        src/motion/StepEngine.cpp
+        src/motion/DdaStepper.cpp
         src/protocol/CommandParser.cpp
         src/tasks/MachineTask.cpp
         src/tasks/SerialTask.cpp
@@ -83,6 +88,8 @@ target_include_directories(hotwire_firmware PRIVATE
 # Add any user requested libraries
 target_link_libraries(hotwire_firmware 
         hardware_timer
+        hardware_pwm
+        hardware_uart
         )
 
 if(HOTWIRE_FREERTOS_AVAILABLE)
