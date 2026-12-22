@@ -29,18 +29,23 @@ class StreamingSender:
         self._buffer_free: int | None = None
         self._run_started = False
 
-    def start(self, toolpath: Toolpath) -> None:
+    @property
+    def busy(self) -> bool:
+        return self._state != SenderState.IDLE
+
+    def start(self, toolpath: Toolpath, heat_percent: int = 0) -> None:
         if self._state != SenderState.IDLE:
             raise RuntimeError("sender is busy")
         if not toolpath.moves:
             raise ValueError("toolpath has no moves")
+        begin_line = encode(cmd.RunBegin(heat_percent))
         self._moves = list(toolpath.moves)
         self._next = 0
         self._in_flight = 0
         self._buffer_free = None
         self._run_started = False
         self._state = SenderState.RUNNING
-        self._send(cmd.RunBegin())
+        self._send_line(begin_line)
 
     def stop(self) -> None:
         if self._state == SenderState.STOPPING:
@@ -49,8 +54,14 @@ class StreamingSender:
         self._send(cmd.Stop())
 
     def handle(self, response: cmd.Response) -> str | None:
+        if isinstance(response, cmd.Error):
+            if response.code == "CONNECTION_TIMEOUT":
+                self.reset()
+            else:
+                self.stop()
+            return f"Firmware error: {response.code}"
         if isinstance(response, cmd.Invalid):
-            self.reset()
+            self.stop()
             return "Firmware rejected command"
         if isinstance(response, cmd.StatusReport):
             if self._state == SenderState.RUNNING and self._run_started:

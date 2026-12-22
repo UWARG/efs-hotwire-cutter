@@ -54,7 +54,12 @@ class Move4:
 
 @dataclass(frozen=True)
 class RunBegin:
-    pass
+    heat_percent: int = 0
+
+
+@dataclass(frozen=True)
+class Heat:
+    heat_percent: int
 
 
 @dataclass(frozen=True)
@@ -67,9 +72,9 @@ class Stop:
     pass
 
 
-Command = Union[Hello, StatusRequest, SetZero, Jog, Move4, RunBegin, RunEnd, Stop]
+Command = Union[Hello, StatusRequest, SetZero, Jog, Move4, RunBegin, Heat, RunEnd, Stop]
 
-# Not in the firmware yet: PAUSE, RESUME, CUT4, HEAT, CLEAR_FAULT.
+# Not in the firmware yet: PAUSE, RESUME, CUT4, CLEAR_FAULT.
 
 
 # Responses (firmware -> host)
@@ -96,6 +101,7 @@ class StatusReport:
     yr_mm: float
     buffer_free: int
     buffer_used: int
+    heat_percent: int = 0
 
 
 @dataclass(frozen=True)
@@ -104,8 +110,13 @@ class Invalid:
 
 
 @dataclass(frozen=True)
+class Error:
+    code: str
+
+
+@dataclass(frozen=True)
 class UnknownLine:
     raw: str
 
 
-Response = Union[Ack, Ok, StatusReport, Invalid, UnknownLine]
+Response = Union[Ack, Ok, StatusReport, Invalid, Error, UnknownLine]

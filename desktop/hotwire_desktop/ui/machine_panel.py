@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QPushButton,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -25,11 +26,13 @@ class MachinePanel(QWidget):
         layout = QVBoxLayout(self)
         layout.addWidget(self._build_connection_box())
         layout.addWidget(self._build_jog_box())
+        layout.addWidget(self._build_heat_box())
         layout.addWidget(self._build_job_box())
         layout.addStretch(1)
 
         self._serial.connected.connect(lambda _d: self._set_connected(True))
         self._serial.disconnected.connect(lambda: self._set_connected(False))
+        self._machine.job_active_changed.connect(lambda _active: self._update_controls())
         self._set_connected(False)
         self._refresh_ports()
 
@@ -122,6 +125,25 @@ class MachinePanel(QWidget):
         else:
             self._machine.jog(axis, distance, self._jog_feed.value())
 
+    # heat
+
+    def _build_heat_box(self) -> QGroupBox:
+        box = QGroupBox("Heat")
+        grid = QGridLayout(box)
+        self._heat_percent = QSpinBox()
+        self._heat_percent.setRange(0, 100)
+        self._heat_percent.setSuffix(" %")
+        self._heat_on_button = QPushButton("Heat On")
+        self._heat_off_button = QPushButton("Heat Off")
+        grid.addWidget(self._heat_percent, 0, 0, 1, 2)
+        grid.addWidget(self._heat_on_button, 1, 0)
+        grid.addWidget(self._heat_off_button, 1, 1)
+        self._heat_on_button.clicked.connect(
+            lambda: self._machine.set_heat(self._heat_percent.value())
+        )
+        self._heat_off_button.clicked.connect(lambda: self._machine.set_heat(0))
+        return box
+
     # job
 
     def _build_job_box(self) -> QGroupBox:
@@ -138,7 +160,9 @@ class MachinePanel(QWidget):
         grid.addWidget(self._stop_button, 0, 1)
         grid.addWidget(self._estop_button, 1, 0, 1, 2)
 
-        self._start_button.clicked.connect(lambda: self._machine.run_job(self._job.toolpath))
+        self._start_button.clicked.connect(
+            lambda: self._machine.run_job(self._job.toolpath, self._heat_percent.value())
+        )
         self._stop_button.clicked.connect(self._machine.stop_job)
         self._estop_button.clicked.connect(self._machine.emergency_stop)
         return box
@@ -149,10 +173,18 @@ class MachinePanel(QWidget):
         self._connect_button.setText("Disconnect" if connected else "Connect")
         self._port_combo.setEnabled(not connected)
         self._refresh_button.setEnabled(not connected)
+        self._update_controls()
+
+    def _update_controls(self) -> None:
+        connected = self._serial.is_connected
+        idle = not self._machine.job_active
+        self._heat_percent.setEnabled(connected and idle)
+        self._heat_on_button.setEnabled(connected and idle)
+        self._heat_off_button.setEnabled(connected)
+        self._start_button.setEnabled(connected and idle)
+        self._zero_button.setEnabled(connected and idle)
         for button in (
-            self._start_button,
             self._stop_button,
             self._estop_button,
-            self._zero_button,
         ):
             button.setEnabled(connected)

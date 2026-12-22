@@ -11,12 +11,16 @@
 #include "protocol/Command.hpp"
 #include "config/MotionConfig.hpp"
 #include "motion/StepEngine.hpp"
+#include "drivers/HeaterDriver.hpp"
 
 constexpr uint8_t NUMBER_OF_AXES = 4;
 constexpr uint32_t MICROSECONDS_PER_MINUTE = 60 * 1000000;
+constexpr TickType_t CONNECTION_TIMEOUT_TICKS = pdMS_TO_TICKS(3000);
+constexpr TickType_t CONNECTION_CHECK_TICKS = pdMS_TO_TICKS(20);
+constexpr TickType_t PREHEAT_DURATION_TICKS = pdMS_TO_TICKS(5000);
 
-MachineController::MachineController(QueueHandle_t command_queue, StepEngine &engine)
-    : command_queue_(command_queue), engine_(engine)
+MachineController::MachineController(QueueHandle_t command_queue, StepEngine &engine, HeaterDriver &heater)
+    : command_queue_(command_queue), engine_(engine), heater_(heater)
 {
 }
 
@@ -42,40 +46,61 @@ void MachineController::handle(const Command &command)
         return;
 
     case CommandType::Status:
+        last_status_tick_ = xTaskGetTickCount();
         print_status();
         return;
 
+    case CommandType::Heat:
+        if (command.data.heat_percent == 0 || (!moving() && job_state_ == JobState::Idle)) {
+            if (command.data.heat_percent == 0) {
+                shutdown();
+            } else {
+                heater_.setPercent(command.data.heat_percent);
+                last_status_tick_ = xTaskGetTickCount();
+            }
+            acknowledge("HEAT");
+        } else {
+            printf("INVALID\n");
+        }
+        return;
+
     case CommandType::SetZero:
-        if (moving() || run_active_) break;
+        if (moving() || job_state_ != JobState::Idle) break;
         for (uint8_t i = 0; i < NUMBER_OF_AXES; ++i) position_[i] = 0;
         zeroed_ = true;
         acknowledge("SET_ZERO");
         return;
 
     case CommandType::RunBegin:
-        if (!zeroed_ || moving() || run_active_) break;
-        run_active_ = true;
-        acknowledge("RUN_BEGIN");
+        if (zeroed_ && !moving() && job_state_ == JobState::Idle) {
+            heater_.setPercent(command.data.heat_percent);
+            last_status_tick_ = xTaskGetTickCount();
+            preheat_started_tick_ = last_status_tick_;
+            job_state_ = command.data.heat_percent != 0 ? JobState::Preheating : JobState::Running;
+            if (job_state_ == JobState::Running) acknowledge("RUN_BEGIN");
+        } else {
+            printf("INVALID\n");
+        }
         return;
 
     case CommandType::RunEnd:
-        if (moving() || !run_active_) break;
-        engine_.stop();
-        run_active_ = false;
-        acknowledge("RUN_END");
+        if (job_state_ == JobState::Running && !moving()) {
+            shutdown();
+            acknowledge("RUN_END");
+        } else {
+            printf("INVALID\n");
+        }
         return;
 
     case CommandType::Stop:
-        engine_.stop();
-        updatePosition();
-        active_command_ = CommandType::Invalid;
-        run_active_ = false;
+        shutdown();
         acknowledge("STOP");
         return;
 
     case CommandType::Jog:
     case CommandType::Move4:
-        if (zeroed_ && !moving() && (command.type != CommandType::Jog || !run_active_)) {
+        if (zeroed_ && !moving() && job_state_ != JobState::Preheating &&
+            (command.type != CommandType::Jog || job_state_ == JobState::Idle)) {
             startMove(command);
             return;
         }
@@ -158,6 +183,7 @@ void MachineController::startMove(const Command &command)
         return;
     }
     direction_ = segment.directionPositive;
+    if (job_state_ == JobState::Idle && heater_.percent() == 0) last_status_tick_ = xTaskGetTickCount();
     active_command_ = command.type;
     // Includes moves that round to zero pulses.
     completeMove();
@@ -183,6 +209,34 @@ void MachineController::updatePosition()
     for (uint8_t i = 0; i < NUMBER_OF_AXES; ++i) position_[i] = current[i];
 }
 
+void MachineController::shutdown()
+{
+    heater_.off();
+    engine_.stop();
+    updatePosition();
+    active_command_ = CommandType::Invalid;
+    job_state_ = JobState::Idle;
+    xQueueReset(command_queue_);
+}
+
+void MachineController::checkConnection()
+{
+    if (!moving() && job_state_ == JobState::Idle && heater_.percent() == 0) return;
+    if (static_cast<TickType_t>(xTaskGetTickCount() - last_status_tick_) < CONNECTION_TIMEOUT_TICKS)
+        return;
+    shutdown();
+    printf("ERR CODE=CONNECTION_TIMEOUT\n");
+}
+
+void MachineController::completePreheat()
+{
+    if (job_state_ == JobState::Preheating &&
+        static_cast<TickType_t>(xTaskGetTickCount() - preheat_started_tick_) >= PREHEAT_DURATION_TICKS) {
+        job_state_ = JobState::Running;
+        acknowledge("RUN_BEGIN");
+    }
+}
+
 void MachineController::acknowledge(const char *name) const
 {
     printf("OK CMD=%s BUFFER_FREE=%u\n", name,
@@ -195,14 +249,14 @@ void MachineController::print_status() const
     int32_t current[NUMBER_OF_AXES];
     currentPosition(current);
     const char *state = !zeroed_ ? "NEED_ZERO" :
-                        (moving() || run_active_) ? "RUNNING" : "IDLE";
+                        (moving() || job_state_ != JobState::Idle) ? "RUNNING" : "IDLE";
     const UBaseType_t used = uxQueueMessagesWaiting(command_queue_);
     const UBaseType_t free = uxQueueSpacesAvailable(command_queue_);
     const uint32_t zeroed = zeroed_ ? 1U : 0U;
 
     printf(
         "STATUS STATE=%s ZEROED=%u XL=%.3f YL=%.3f XR=%.3f YR=%.3f "
-        "BUFFER_FREE=%u BUFFER_USED=%u\n",
+        "BUFFER_FREE=%u BUFFER_USED=%u HEAT=%u\n",
         state,
         zeroed,
         current[0] / motion_config::STEPS_PER_MM[0],
@@ -210,7 +264,8 @@ void MachineController::print_status() const
         current[2] / motion_config::STEPS_PER_MM[2],
         current[3] / motion_config::STEPS_PER_MM[3],
         static_cast<unsigned>(free),
-        static_cast<unsigned>(used)
+        static_cast<unsigned>(used),
+        static_cast<unsigned>(heater_.percent())
     );
 }
 
@@ -219,18 +274,26 @@ void MachineController::run()
     Command command;
 
     while (true) {
+        checkConnection();
+        completePreheat();
         completeMove();
-        const TickType_t wait = moving() ? 0 : portMAX_DELAY;
+        TickType_t wait = portMAX_DELAY;
+        if (moving()) {
+            wait = 0;
+        } else if (job_state_ != JobState::Idle || heater_.percent() != 0) {
+            wait = CONNECTION_CHECK_TICKS;
+        }
         if (xQueuePeek(command_queue_, &command, wait) == pdTRUE) {
             const bool control = command.type == CommandType::Stop ||
                                  command.type == CommandType::Status ||
+                                 command.type == CommandType::Heat ||
                                  command.type == CommandType::Hello;
-            // Leave queued moves in order until the active move completes.
-            if (!moving() || control) {
+            // Leave queued moves in order until preheating and the active move complete.
+            if ((!moving() && job_state_ != JobState::Preheating) || control) {
                 if (xQueueReceive(command_queue_, &command, 0) == pdTRUE) handle(command);
             }
         }
-        if (moving()) vTaskDelay(1);
+        if (moving() || job_state_ == JobState::Preheating) vTaskDelay(1);
     }
 }
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from hotwire_protocol.commands import (
     Ack,
+    Error,
     Invalid,
     MachineState,
     Ok,
@@ -29,6 +30,7 @@ def _parse_status(body: str) -> Response:
             yr_mm=float(fields["YR"]),
             buffer_free=int(fields["BUFFER_FREE"]),
             buffer_used=int(fields["BUFFER_USED"]),
+            heat_percent=int(fields.get("HEAT", "0")),
         )
     except (KeyError, ValueError):
         return UnknownLine(raw=f"STATUS {body}")
@@ -43,6 +45,9 @@ def decode_line(line: str) -> Response:
 
     if line == "INVALID":
         return Invalid()
+
+    if line.startswith("ERR CODE="):
+        return Error(code=line[len("ERR CODE="):])
 
     if line.startswith("OK CMD="):
         tokens = line[len("OK CMD="):].split()

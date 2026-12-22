@@ -56,11 +56,14 @@ void handle_received_char(
 
         Command command;
         if (CommandParser::parse(line_buffer, &command)) {
-            // STOP must not wait behind queued motion
-            if (command.type == CommandType::Stop) {
+            // STOP and heat off must not wait behind queued motion.
+            const bool stopping = command.type == CommandType::Stop ||
+                (command.type == CommandType::Heat && command.data.heat_percent == 0);
+            if (stopping) {
                 xQueueReset(command_queue);
             }
             const bool urgent = command.type == CommandType::Stop ||
+                                command.type == CommandType::Heat ||
                                 command.type == CommandType::Status ||
                                 command.type == CommandType::Hello;
             const BaseType_t sent = urgent ? xQueueSendToFront(command_queue, &command, 0)
