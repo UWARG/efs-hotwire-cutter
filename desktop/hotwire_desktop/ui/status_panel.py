@@ -83,10 +83,12 @@ class StatusPanel(QWidget):
 
     def _on_disconnected(self) -> None:
         self._connection_label.setText("Disconnected")
+        self._heat_label.setText("Unknown")
         self._state_label.setText("—")
         self._zeroed_label.setText("—")
 
     def _on_status(self, report: StatusReport) -> None:
+        self._heat_label.setText(f"{report.heat_percent} %")
         self._state_label.setText(report.state.value)
         self._zeroed_label.setText("yes" if report.zeroed else "no")
         for axis, value in (
