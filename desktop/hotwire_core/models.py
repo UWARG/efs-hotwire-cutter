@@ -60,6 +60,7 @@ class CutSettings:
     leadin_mm: float = 0.0
     leadout_mm: float = 0.0
     interpolation_mm: float = 1.0
+    mirror_x: bool = False
 
 
 @dataclass

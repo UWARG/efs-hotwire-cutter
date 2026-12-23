@@ -104,12 +104,13 @@ def generate_toolpath(job: JobSettings) -> Toolpath:
 
     moves = lead_in + profile + lead_out
     start_root = lead_in[0] if lead_in else profile[0]
+    x_direction = -1.0 if cut.mirror_x else 1.0
     toolpath = Toolpath(
         moves=[
             Segment4(
-                xl=move.xl - start_root.xl,
+                xl=(move.xl - start_root.xl) * x_direction,
                 yl=move.yl - start_root.yl,
-                xr=move.xr - start_root.xr,
+                xr=(move.xr - start_root.xr) * x_direction,
                 yr=move.yr - start_root.yr,
                 feedrate_mm_min=move.feedrate_mm_min,
                 heat_percent=move.heat_percent,

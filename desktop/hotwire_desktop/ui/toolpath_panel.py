@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDoubleSpinBox,
     QFormLayout,
     QGroupBox,
@@ -47,12 +48,14 @@ class ToolpathPanel(QWidget):
         self._interpolation.setDecimals(2)
         self._interpolation.setValue(1.0)
         self._interpolation.setSuffix(" mm")
+        self._mirror_x = QCheckBox("Mirror X direction")
 
         form.addRow("Feedrate", self._feedrate)
         form.addRow("Kerf", self._kerf)
         form.addRow("Lead-in", self._leadin)
         form.addRow("Lead-out", self._leadout)
         form.addRow("Interpolation", self._interpolation)
+        form.addRow(self._mirror_x)
         layout.addWidget(box)
 
         self._generate_button = QPushButton("Generate Toolpath")
@@ -68,6 +71,7 @@ class ToolpathPanel(QWidget):
         ):
             widget.valueChanged.connect(self._push_settings)
         self._generate_button.clicked.connect(self._on_generate)
+        self._mirror_x.toggled.connect(self._push_settings)
 
         self._push_settings()
 
@@ -78,6 +82,7 @@ class ToolpathPanel(QWidget):
             leadin_mm=self._leadin.value(),
             leadout_mm=self._leadout.value(),
             interpolation_mm=self._interpolation.value(),
+            mirror_x=self._mirror_x.isChecked(),
         )
 
     def _push_settings(self) -> None:
